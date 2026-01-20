@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>7-Min Workout App (Enhanced Voice)</title>
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            background-color: #1a1a1a;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            text-align: center;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 600px;
+        }
+
+        h1 {
+            font-size: 2rem;
+            color: #00e5ff;
+            margin-bottom: 0.5rem;
+        }
+
+        #current-exercise {
+            font-size: 2.5rem;
+            font-weight: bold;
+            margin: 20px 0;
+            min-height: 80px;
+        }
+
+        #timer {
+            font-size: 6rem;
+            font-variant-numeric: tabular-nums;
+            font-weight: bold;
+            color: #fff;
+        }
+
+        #next-exercise {
+            font-size: 1.2rem;
+            color: #888;
+            margin-bottom: 20px;
+            min-height: 30px;
+        }
+
+        .progress-container {
+            width: 100%;
+            background-color: #333;
+            height: 10px;
+            border-radius: 5px;
+            margin-bottom: 30px;
+            overflow: hidden;
+        }
+
+        #progress-bar {
+            height: 100%;
+            width: 100%;
+            background-color: #00e5ff;
+            transition: width 1s linear;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+        }
+
+        button {
+            padding: 15px 30px;
+            font-size: 1.2rem;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            font-weight: bold;
+            touch-action: manipulation;
+            transition: transform 0.1s;
+        }
+
+        .btn-start { background-color: #00e5ff; color: #1a1a1a; }
+        .btn-pause { background-color: #ffca28; color: black; display: none; }
+        .btn-reset { background-color: #ff5252; color: white; }
+        
+        button:active { transform: scale(0.95); }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>Ab Circuit</h1>
+        
+        <div id="current-exercise">Get Ready</div>
+        <div id="timer">00:00</div>
+        
+        <div class="progress-container">
+            <div id="progress-bar"></div>
+        </div>
+
+        <div id="next-exercise">First up: Figure 8</div>
+
+        <div class="btn-group">
+            <button class="btn-start" id="startBtn" onclick="toggleStart()">Start</button>
+            <button class="btn-reset" onclick="resetWorkout()">Reset</button>
+        </div>
+    </div>
+
+    <script>
+        // --- Configuration ---
+        const exercises = [
+            { name: "Figure 8", duration: 60 },
+            { name: "Legs Straight Windshield Wipers", duration: 60 },
+            { name: "Twisting Pistons", duration: 60 },
+            { name: "Rest Period", duration: 30 },
+            { name: "Starfish Crunch", duration: 30 },
+            { name: "Tuck Planks Same Side", duration: 60 },
+            { name: "Upper Circle Crunch Left", duration: 60 },
+            { name: "Upper Circle Crunch Right", duration: 60 }
+        ];
+
+        // --- State Variables ---
+        let currentIndex = 0;
+        let timeRemaining = 0;
+        let timerInterval = null;
+        let isRunning = false;
+        let isPaused = false;
+        let wakeLock = null;
+
+        // --- DOM Elements ---
+        const uiTitle = document.getElementById('current-exercise');
+        const uiTimer = document.getElementById('timer');
+        const uiNext = document.getElementById('next-exercise');
+        const uiProgress = document.getElementById('progress-bar');
+        const btnStart = document.getElementById('startBtn');
+
+        // --- ADVANCED AUDIO SETUP ---
+        const synth = window.speechSynthesis;
+        let selectedVoice = null;
+
+        // Try to load voices immediately
+        function populateVoices() {
+            const voices = synth.getVoices();
+            // Priority list for "Natural" sounding voices
+            selectedVoice = voices.find(voice => voice.name.includes("Google US English")) || 
+                            voices.find(voice => voice.name.includes("Samantha")) || 
+                            voices.find(voice => voice.name.includes("Zira")) || 
+                            voices.find(voice => voice.lang === "en-US");
+        }
+
+        populateVoices();
+        // Chrome loads voices asynchronously, so we listen for the change event
+        if (speechSynthesis.onvoiceschanged !== undefined) {
+            speechSynthesis.onvoiceschanged = populateVoices;
+        }
+
+        function speak(text) {
+            synth.cancel(); // Stop previous speech
+            const utterance = new SpeechSynthesisUtterance(text);
+            
+            // Set the "Natural" voice if we found one
+            if (selectedVoice) {
+                utterance.voice = selectedVoice;
+            }
+
+            utterance.rate = 1.1; // 1.1 is faster/more energetic (Default is 1.0)
+            utterance.pitch = 1.0; 
+            synth.speak(utterance);
+        }
+
+        // --- Wake Lock ---
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (err) { console.log('Wake Lock Error'); }
+        }
+
+        // --- Logic ---
+        function formatTime(seconds) {
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = (seconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function toggleStart() {
+            if (!isRunning && !isPaused) {
+                // START
+                speak("Let's go."); 
+                startSequence();
+            } else if (isRunning && !isPaused) {
+                // PAUSE
+                pauseWorkout();
+            } else if (isPaused) {
+                // RESUME
+                resumeWorkout();
+            }
+        }
+
+        function startSequence() {
+            isRunning = true;
+            isPaused = false;
+            requestWakeLock();
+            
+            btnStart.textContent = "Pause";
+            btnStart.className = "btn-pause"; 
+            btnStart.style.display = "inline-block";
+
+            if (currentIndex === 0 && timeRemaining === 0) {
+                loadExercise(0);
+            } else {
+                timerLoop();
+            }
+        }
+
+        function loadExercise(index) {
+            if (index >= exercises.length) {
+                completeWorkout();
+                return;
+            }
+
+            currentIndex = index;
+            const currentEx = exercises[index];
+            timeRemaining = currentEx.duration;
+
+            uiTitle.textContent = currentEx.name;
+            uiTimer.textContent = formatTime(timeRemaining);
+            
+            if (index + 1 < exercises.length) {
+                uiNext.textContent = "Next: " + exercises[index + 1].name;
+            } else {
+                uiNext.textContent = "Last One!";
+            }
+
+            // Speak Command
+            speak(currentEx.name);
+
+            uiProgress.style.transition = 'none';
+            uiProgress.style.width = '100%';
+            
+            clearInterval(timerInterval);
+            timerLoop();
+        }
+
+        function timerLoop() {
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeRemaining--;
+
+                const totalTime = exercises[currentIndex].duration;
+                const percentage = (timeRemaining / totalTime) * 100;
+                uiProgress.style.transition = 'width 1s linear';
+                uiProgress.style.width = percentage + "%";
+
+                uiTimer.textContent = formatTime(timeRemaining);
+
+                // Callouts
+                if (timeRemaining === 10) speak("10 seconds left");
+                if (timeRemaining === 5) speak("5"); 
+                if (timeRemaining === 3) speak("3");
+                if (timeRemaining === 2) speak("2");
+                if (timeRemaining === 1) speak("1");
+
+                if (timeRemaining <= 0) {
+                    clearInterval(timerInterval);
+                    loadExercise(currentIndex + 1);
+                }
+            }, 1000);
+        }
+
+        function pauseWorkout() {
+            clearInterval(timerInterval);
+            isPaused = true;
+            speak("Paused");
+            uiTitle.textContent = "PAUSED";
+            btnStart.textContent = "Resume";
+            btnStart.className = "btn-start"; 
+        }
+
+        function resumeWorkout() {
+            isPaused = false;
+            uiTitle.textContent = exercises[currentIndex].name;
+            btnStart.textContent = "Pause";
+            btnStart.className = "btn-pause";
+            speak("Resuming");
+            timerLoop();
+        }
+
+        function resetWorkout() {
+            clearInterval(timerInterval);
+            synth.cancel();
+            currentIndex = 0;
+            timeRemaining = 0;
+            isRunning = false;
+            isPaused = false;
+            
+            uiTitle.textContent = "Get Ready";
+            uiTimer.textContent = "00:00";
+            uiNext.textContent = "First up: Figure 8";
+            uiProgress.style.width = "100%";
+            
+            btnStart.textContent = "Start";
+            btnStart.className = "btn-start";
+            
+            if (wakeLock) wakeLock.release();
+        }
+
+        function completeWorkout() {
+            clearInterval(timerInterval);
+            isRunning = false;
+            uiTitle.textContent = "DONE";
+            uiTimer.textContent = "Nice!";
+            uiNext.textContent = "";
+            uiProgress.style.width = "0%";
+            btnStart.style.display = "none";
+            speak("Workout complete.");
+        }
+    </script>
+</body>
+</html>
